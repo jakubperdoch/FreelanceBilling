@@ -159,6 +159,9 @@ async Task RunConcurrentInvoicing(bool lockClient)
     PrintInvoiceList(await invoices.SearchAsync(new InvoiceFilter(ClientId: 1, Status: InvoiceStatus.Draft)));
 }
 
+
+// Helper functions
+
 static void Heading(string title)
 {
     Console.WriteLine();

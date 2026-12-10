@@ -40,7 +40,6 @@ public class TimeEntryDao(NpgsqlDataSource db)
             WHERE TRUE
             """);
 
-        // Podmienka len pre vyplnené časti filtra, hodnoty vždy ako parametre.
         if (filter.ProjectId is int projectId)
         {
             sql.Append(" AND p.id = @project_id");

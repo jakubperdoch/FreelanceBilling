@@ -73,7 +73,6 @@ public class InvoiceDao(NpgsqlDataSource db)
         WHERE ii.id = te.invoice_item_id AND ii.invoice_id = @id
         """;
 
-    // Medzivýsledok kroku 3 (jeden projekt).
     private record ProjectHours(int ProjectId, string ProjectName, int PaymentTermsDays, decimal Rate, decimal Hours);
 
     // ---------------------------------------------------------------- 2.1
