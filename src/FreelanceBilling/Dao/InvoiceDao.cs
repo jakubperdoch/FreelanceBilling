@@ -10,13 +10,10 @@ public class InvoiceDao(NpgsqlDataSource db)
 {
     // ---------------------------------------------------------------- SQL pre 2.1
 
-    // Krok 2: zámok klienta – súbežná fakturácia tu počká.
     private const string SqlLockClient = "SELECT id FROM client WHERE id = @client FOR UPDATE";
 
-    // Len demo súbežnosti: bez zámku.
     private const string SqlFindClient = "SELECT id FROM client WHERE id = @client";
 
-    // Krok 3: nevyfakturované hodiny po projektoch.
     private const string SqlUninvoicedHours = """
         SELECT p.id, p.name, c.payment_terms_days,
                COALESCE(p.hourly_rate_override, c.hourly_rate) AS rate,
@@ -32,7 +29,6 @@ public class InvoiceDao(NpgsqlDataSource db)
         ORDER BY p.id
         """;
 
-    // Krok 5: zámok číslovania + ďalšie číslo RRRRNNN.
     private const string SqlNumberingLock = "SELECT pg_advisory_xact_lock(1001)";
 
     private const string SqlNextNumber = """
@@ -41,14 +37,12 @@ public class InvoiceDao(NpgsqlDataSource db)
         WHERE invoice_number LIKE @year || '%'
         """;
 
-    // Krok 6: hlavička faktúry.
     private const string SqlInsertInvoice = """
         INSERT INTO invoice (client_id, invoice_number, issued_on, taxable_supply_on, due_on, currency, status)
         VALUES (@client, @number, @issued_on, @date_to, @due_on, @currency, 'draft')
         RETURNING id
         """;
 
-    // Krok 7: položka za projekt + naviazanie hodín.
     private const string SqlInsertItem = """
         INSERT INTO invoice_item (invoice_id, project_id, description, quantity, unit, unit_price)
         VALUES (@invoice, @project, @description, @hours, 'hod', @rate)
@@ -82,11 +76,9 @@ public class InvoiceDao(NpgsqlDataSource db)
         int clientId, DateOnly dateFrom, DateOnly dateTo, string currency,
         bool lockClient = true, TimeSpan? delayAfterLoad = null)
     {
-        // Krok 1: transakcia – všetko cez jedno spojenie; bez CommitAsync nastane rollback.
         await using var conn = await db.OpenConnectionAsync();
         await using var tx = await conn.BeginTransactionAsync(IsolationLevel.ReadCommitted);
 
-        // Krok 2: zamknúť klienta
         await using (var cmd = new NpgsqlCommand(lockClient ? SqlLockClient : SqlFindClient, conn, tx))
         {
             cmd.Parameters.AddWithValue("client", clientId);
@@ -96,7 +88,6 @@ public class InvoiceDao(NpgsqlDataSource db)
             }
         }
 
-        // Krok 3: načítať nevyfakturované hodiny po projektoch
         var projects = new List<ProjectHours>();
         await using (var cmd = new NpgsqlCommand(SqlUninvoicedHours, conn, tx))
         {
@@ -124,14 +115,12 @@ public class InvoiceDao(NpgsqlDataSource db)
 
         if (delayAfterLoad is TimeSpan delay)
         {
-            await Task.Delay(delay); // len demo: dá šancu druhej transakcii načítať tie isté hodiny
+            await Task.Delay(delay);
         }
 
-        // Krok 4: splatnosť = dnes + najkratšia splatnosť zo zmlúv
         var today = DateOnly.FromDateTime(DateTime.Today);
         var dueOn = today.AddDays(projects.Min(p => p.PaymentTermsDays));
 
-        // Krok 5: zámok na číslovanie a ďalšie číslo faktúry
         await using (var cmd = new NpgsqlCommand(SqlNumberingLock, conn, tx))
         {
             await cmd.ExecuteNonQueryAsync();
@@ -145,7 +134,6 @@ public class InvoiceDao(NpgsqlDataSource db)
             invoiceNumber = next.ToString();
         }
 
-        // Krok 6: hlavička faktúry
         int invoiceId;
         await using (var cmd = new NpgsqlCommand(SqlInsertInvoice, conn, tx))
         {
@@ -158,7 +146,6 @@ public class InvoiceDao(NpgsqlDataSource db)
             invoiceId = (int)(await cmd.ExecuteScalarAsync())!;
         }
 
-        // Krok 7: položka za projekt + naviazanie hodín
         foreach (var project in projects)
         {
             int itemId;
@@ -182,7 +169,6 @@ public class InvoiceDao(NpgsqlDataSource db)
             }
         }
 
-        // Krok 8: commit
         await tx.CommitAsync();
 
         var total = projects.Sum(p => p.Hours * p.Rate);
@@ -274,7 +260,6 @@ public class InvoiceDao(NpgsqlDataSource db)
             Status: reader.GetString(7));
     }
 
-    // ---------------------------------------------------------------- 2.4, 2.5
 
     // 2.4 Zmena stavu: draft → issued → paid; draft/issued → cancelled uvoľní hodiny.
     public async Task<bool> ChangeStatusAsync(int id, string newStatus)
@@ -295,7 +280,6 @@ public class InvoiceDao(NpgsqlDataSource db)
         await using var conn = await db.OpenConnectionAsync();
         await using var tx = await conn.BeginTransactionAsync();
 
-        // Kontrola stavu vo WHERE – atomicky so zmenou.
         await using (var cmd = new NpgsqlCommand(
             "UPDATE invoice SET status = @new_status WHERE id = @id AND status = ANY(@from)", conn, tx))
         {
@@ -325,7 +309,6 @@ public class InvoiceDao(NpgsqlDataSource db)
         await using var conn = await db.OpenConnectionAsync();
         await using var tx = await conn.BeginTransactionAsync();
 
-        // Zámok faktúry počas mazania.
         await using (var cmd = new NpgsqlCommand("SELECT status FROM invoice WHERE id = @id FOR UPDATE", conn, tx))
         {
             cmd.Parameters.AddWithValue("id", id);
@@ -336,7 +319,6 @@ public class InvoiceDao(NpgsqlDataSource db)
             }
         }
 
-        // Poradie podľa cudzích kľúčov.
         string[] commands =
         [
             SqlReleaseTimeEntries,
